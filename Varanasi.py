@@ -140,7 +140,7 @@ def display_with_fixed_footer(df, show_closure=True):
     total = df.iloc[[-1]]
     
     config = {}
-    if show_closure and '% Closure' in df.columns: config['% Closure'] = st.column_config.NumberColumn(format="%.1f%%")
+    if show_closure and '% Closure' in df.columns: config['% Closure'] = st.column_config.NumberColumn(format="%.2f%%")
     if 'Avg Closure Time (Days)' in df.columns: config['Avg Closure Time (Days)'] = st.column_config.NumberColumn(format="%.1f")
         
     st.dataframe(body, use_container_width=True, column_config=config)
@@ -245,14 +245,14 @@ def generate_pivot_summary(df, group_col, label_suffix="Total", show_avg_time=Fa
     # Standardize to only output a 'Pending' column (removing Total Unresolved)
     summary['Pending'] = summary[pending_cols].sum(axis=1) if pending_cols else 0
     summary['Grand Total'] = summary[raw_statuses].sum(axis=1)
-    summary['% Closure'] = ((summary[closed_cols].sum(axis=1) if closed_cols else 0) / summary['Grand Total'] * 100).fillna(0).round(1)
+    summary['% Closure'] = ((summary[closed_cols].sum(axis=1) if closed_cols else 0) / summary['Grand Total'] * 100).fillna(0).round(2)
     
     if show_avg_time and 'ClosureTimeDays' in df.columns:
         summary['Avg Closure Time (Days)'] = df.groupby(group_col)['ClosureTimeDays'].mean().round(1)
 
     total_row_data = {col: summary[col].sum() for col in raw_statuses + ['Pending', 'Grand Total']}
     total_closed = sum(total_row_data[c] for c in closed_cols)
-    total_row_data['% Closure'] = (total_closed / total_row_data['Grand Total'] * 100) if total_row_data['Grand Total'] > 0 else 0
+    total_row_data['% Closure'] = round((total_closed / total_row_data['Grand Total'] * 100), 2) if total_row_data['Grand Total'] > 0 else 0
     
     if show_avg_time and 'ClosureTimeDays' in df.columns:
         total_row_data['Avg Closure Time (Days)'] = df['ClosureTimeDays'].mean().round(1)
@@ -281,7 +281,7 @@ def generate_aging_summary(df, group_col):
 # ==========================================
 
 def main():
-    st.title("📊 Varanasi DSP Dashboard")
+    st.title("🕉️ Varanasi DSP Dashboard")
     st.markdown("---")
     
     st.sidebar.header("📂 Data Source")
@@ -334,15 +334,27 @@ def main():
                         body_df = summary_table.iloc[:-1]
                         total_series = summary_table.iloc[-1]
                         
+                        st.markdown("##### 🎯 Individual Status Breakdown")
+                        
+                        # Dynamically generate metrics for every raw status
+                        excluded_cols = ['Pending', 'Grand Total', '% Closure', 'Avg Closure Time (Days)']
+                        status_cols = [c for c in summary_table.columns if c not in excluded_cols]
+                        
+                        if status_cols:
+                            status_metrics = st.columns(len(status_cols))
+                            for idx, s_col in enumerate(status_cols):
+                                status_metrics[idx].metric(f"🔹 {s_col}", int(total_series[s_col]))
+                        
+                        st.markdown("<br>", unsafe_allow_html=True)
                         st.markdown("##### 🚜 Citywide Aggregates")
                         m1, m2, m3 = st.columns(3)
                         m1.metric("🚧 Total Pending", int(total_series['Pending']))
                         m2.metric("📋 Grand Total", int(total_series['Grand Total']))
-                        m3.metric("✅ % Closure", f"{total_series['% Closure']}%")
+                        m3.metric("✅ % Closure", f"{total_series['% Closure']:.2f}%")
                         
                         st.markdown("<br>", unsafe_allow_html=True)
                         st.markdown("##### 📂 Category-wise Breakdown")
-                        st.dataframe(body_df, use_container_width=True, column_config={"% Closure": st.column_config.NumberColumn(format="%.1f%%")})
+                        st.dataframe(body_df, use_container_width=True, column_config={"% Closure": st.column_config.NumberColumn(format="%.2f%%")})
                     
                     st.markdown("---")
                     st.subheader("📊 Citywide & Zone-wise Snapshot")
@@ -484,7 +496,7 @@ def main():
                         else: st.warning("No data found for this zone and category in the selected date range.")
 
                 # ==========================================
-                # 4. EXTERNAL AGENCIES
+                # 4. EXTERNAL AGENCIES (NEW FOR VARANASI)
                 # ==========================================
                 elif st.session_state.current_view == "External Agencies (NEW)":
                     st.subheader("🏢 External Agencies Performance")
@@ -498,6 +510,7 @@ def main():
                         if sheet_officer_col not in ext_agency_df.columns or sheet_agency_col not in ext_agency_df.columns:
                             st.error(f"⚠️ Your Google Sheet must contain columns exactly named '{sheet_officer_col}' and '{sheet_agency_col}'. Current columns: {list(ext_agency_df.columns)}")
                         else:
+                            # --- CLEANING & MERGING ---
                             df_processed['merge_helper'] = df_processed[COL_ASSIGNED].astype(str).str.lower().str.replace(r'[^a-z0-9]', '', regex=True)
                             ext_agency_df['merge_helper'] = ext_agency_df[sheet_officer_col].astype(str).str.lower().str.replace(r'[^a-z0-9]', '', regex=True)
                             
@@ -506,6 +519,7 @@ def main():
                             if ext_data.empty:
                                 st.info(f"No tickets found where '{COL_ASSIGNED}' matches the '{sheet_officer_col}' list.")
                             else:
+                                # --- 1. OVERALL TABLE AGENCY FILTER ---
                                 agencies = ["All"] + list(ext_data[sheet_agency_col].dropna().unique())
                                 selected_agency = st.selectbox("🏢 Overall View: Filter by Agency", agencies)
                                 
@@ -516,7 +530,9 @@ def main():
                                 
                                 st.markdown(f"**Total Tickets for Selected View:** {len(ext_data_filtered)}")
                                 
+                                # --- 2. OFFICER PERFORMANCE TABLE (ALL STATUSES) ---
                                 st.markdown(f"##### 📊 Officer-wise Performance Breakdown")
+                                
                                 ext_counts = ext_data_filtered.groupby([sheet_officer_col, COL_STATUS]).size().unstack(fill_value=0)
                                 
                                 raw_statuses = list(ext_counts.columns)
@@ -525,16 +541,19 @@ def main():
                                 
                                 ext_counts['Pending'] = ext_counts[pending_cols].sum(axis=1) if pending_cols else 0
                                 ext_counts['Grand Total'] = ext_counts[raw_statuses].sum(axis=1)
-                                ext_counts['% Closure'] = ((ext_counts[closed_cols].sum(axis=1) if closed_cols else 0) / ext_counts['Grand Total'] * 100).fillna(0).round(1)
+                                ext_counts['% Closure'] = ((ext_counts[closed_cols].sum(axis=1) if closed_cols else 0) / ext_counts['Grand Total'] * 100).fillna(0).round(2)
                                 
                                 cols_order = raw_statuses + ['Pending', 'Grand Total', '% Closure']
                                 ext_counts = ext_counts[cols_order].sort_values(by='Pending', ascending=False)
                                 
-                                st.dataframe(ext_counts, use_container_width=True, column_config={"% Closure": st.column_config.NumberColumn(format="%.1f%%")})
+                                st.dataframe(ext_counts, use_container_width=True, column_config={"% Closure": st.column_config.NumberColumn(format="%.2f%%")})
                                 
                                 st.markdown("---")
                                 
+                                # --- 3. CASCADING OFFICER PENDENCY INSPECTOR ---
                                 st.markdown(f"##### 🔎 Officer Pendency Inspector")
+                                
+                                # Setup Side-by-Side Dropdowns
                                 c1, c2 = st.columns(2)
                                 
                                 with c1:
@@ -542,6 +561,7 @@ def main():
                                     insp_selected_agency = st.selectbox("1️⃣ Select Agency", insp_agencies, key="insp_agency")
                                     
                                 with c2:
+                                    # Dynamically filter Officer list based on the Agency selected in Box 1
                                     if insp_selected_agency != "All Agencies":
                                         avail_officers = sorted(ext_data_filtered[ext_data_filtered[sheet_agency_col] == insp_selected_agency][sheet_officer_col].dropna().unique().tolist())
                                     else:
@@ -550,6 +570,7 @@ def main():
                                     selected_officer = st.selectbox("2️⃣ Select Officer", ["Select an Officer..."] + avail_officers, key="insp_officer")
                                 
                                 if selected_officer != "Select an Officer...":
+                                    # Filter tickets for this officer that are PENDING
                                     pendency_data = ext_data_filtered[(ext_data_filtered[sheet_officer_col] == selected_officer) & (ext_data_filtered['StatusBucket'] == 'PENDING')].copy()
                                     
                                     if pendency_data.empty:
@@ -557,6 +578,7 @@ def main():
                                     else:
                                         st.markdown(f"**Found {len(pendency_data)} pending tickets for {selected_officer}:**")
                                         
+                                        # Construct Google Maps Link
                                         col_lat = "Latitude" if "Latitude" in pendency_data.columns else ("Lat" if "Lat" in pendency_data.columns else None)
                                         col_lon = "Longitude" if "Longitude" in pendency_data.columns else ("Long" if "Long" in pendency_data.columns else None)
                                         
@@ -567,17 +589,25 @@ def main():
                                         else:
                                             pendency_data['Google Map Link'] = None
                                             
+                                        # Prepare columns for display
                                         display_cols = [COL_TICKET_ID, COL_CREATED, 'Subcategory_Clean', 'AgeDays', COL_ZONE, COL_WARD, 'Google Map Link', COL_BEFORE_IMG, COL_AFTER_IMG]
                                         final_cols = [c for c in display_cols if c in pendency_data.columns]
                                         
                                         out_df = pendency_data[final_cols].copy()
+                                        
+                                        # Rename to user-friendly headers
                                         out_df = out_df.rename(columns={
-                                            COL_TICKET_ID: "Ticket Number", COL_CREATED: "Created Date", 
-                                            'Subcategory_Clean': "Subcategory", 'AgeDays': "Age (Days)", 
-                                            COL_ZONE: "Zone", COL_WARD: "Ward", 
-                                            COL_BEFORE_IMG: "Before Photo", COL_AFTER_IMG: "After Photo"
+                                            COL_TICKET_ID: "Ticket Number", 
+                                            COL_CREATED: "Created Date", 
+                                            'Subcategory_Clean': "Subcategory",
+                                            'AgeDays': "Age (Days)", 
+                                            COL_ZONE: "Zone", 
+                                            COL_WARD: "Ward", 
+                                            COL_BEFORE_IMG: "Before Photo", 
+                                            COL_AFTER_IMG: "After Photo"
                                         })
                                         
+                                        # Display the table with native Streamlit column formatting
                                         st.dataframe(
                                             out_df, 
                                             use_container_width=True,
@@ -598,6 +628,7 @@ def main():
                     
                     unresolved_df = df_processed[df_processed['StatusBucket'].isin(UNRESOLVED_STATUSES)].copy()
                     
+                    # --- UPGRADED DEBUG TOOL ---
                     unmapped_df = unresolved_df[unresolved_df['Reporting_L1'].str.contains('Unassigned', na=False)]
                     if not unmapped_df.empty:
                         st.error(f"⚠️ **{len(unmapped_df)} unresolved tickets** could not be mapped to ANY internal SFI/JE based on their Location.")
@@ -626,11 +657,13 @@ def main():
                     t1, t2 = st.tabs(["🧹 Sanitation Department (SFIs & Supervisors)", "🏗️ Engineering Department (JEs & Supervisors)"])
                     
                     def draw_hierarchy_leaderboards(df_dept, l1_title):
+                        # Filter out unassigned
                         clean_df = df_dept[~df_dept['Reporting_L1'].str.contains('Unassigned', na=False)].copy()
                         if clean_df.empty:
                             st.info(f"No unresolved tickets found mapped to {l1_title}s.")
                             return
                             
+                        # --- Level 1: JE / SFI Pendency (Top Level Sum) ---
                         st.markdown(f"#### 🥇 {l1_title} Pendency (Sum of all their Supervisors)")
                         l1_counts = clean_df.groupby('Reporting_L1').size().reset_index(name='Pending Tickets')
                         l1_counts = l1_counts.sort_values('Pending Tickets', ascending=False).reset_index(drop=True)
@@ -640,7 +673,10 @@ def main():
                         
                         st.markdown("<br>", unsafe_allow_html=True)
                         
+                        # --- Level 2: Supervisor Pendency ---
                         st.markdown(f"#### 👥 Supervisor Pendency (Field Level)")
+                        
+                        # Add a filter to drill down by SFI/JE
                         l1_list = ["All"] + sorted(clean_df['Reporting_L1'].dropna().unique().tolist())
                         selected_l1 = st.selectbox(f"Filter Supervisors by specific {l1_title}:", l1_list, key=f"filter_{l1_title}")
                         
@@ -846,15 +882,15 @@ def main():
                         
                         custom_summary = pd.concat([raised_grouped, closed_grouped, closed_out_grouped], axis=1).fillna(0).astype(int)
                         if not custom_summary.empty:
-                            custom_summary["% of New Tickets Resolved"] = ((custom_summary["Closed (Out of Raised)"] / custom_summary["Total Raised"]) * 100).fillna(0).round(1)
+                            custom_summary["% of New Tickets Resolved"] = ((custom_summary["Closed (Out of Raised)"] / custom_summary["Total Raised"]) * 100).fillna(0).round(2)
                             total_raised = custom_summary["Total Raised"].sum()
                             total_row = pd.DataFrame([{
                                 "Total Raised": total_raised, "Total Closed": custom_summary["Total Closed"].sum(),
                                 "Closed (Out of Raised)": custom_summary["Closed (Out of Raised)"].sum(), 
-                                "% of New Tickets Resolved": (custom_summary["Closed (Out of Raised)"].sum() / total_raised * 100) if total_raised > 0 else 0
+                                "% of New Tickets Resolved": round((custom_summary["Closed (Out of Raised)"].sum() / total_raised * 100), 2) if total_raised > 0 else 0
                             }], index=["**TOTAL**"])
                             
-                            st.dataframe(pd.concat([custom_summary, total_row]), use_container_width=True, column_config={"% of New Tickets Resolved": st.column_config.NumberColumn(format="%.1f%%")})
+                            st.dataframe(pd.concat([custom_summary, total_row]), use_container_width=True, column_config={"% of New Tickets Resolved": st.column_config.NumberColumn(format="%.2f%%")})
                             st.bar_chart(custom_summary[["Total Raised", "Total Closed", "Closed (Out of Raised)"]], use_container_width=True)
                         else: st.info("No data found for this specific combination.")
 
@@ -911,15 +947,15 @@ def main():
                                 if q not in quarter_summary.index: quarter_summary.loc[q] = [0, 0, 0]
                             
                             quarter_summary = quarter_summary.sort_index()
-                            quarter_summary['% Resolved Same Quarter'] = ((quarter_summary['Resolved Same Quarter'] / quarter_summary['Tickets Raised']) * 100).fillna(0).round(1)
+                            quarter_summary['% Resolved Same Quarter'] = ((quarter_summary['Resolved Same Quarter'] / quarter_summary['Tickets Raised']) * 100).fillna(0).round(2)
                             total_raised = quarter_summary["Tickets Raised"].sum()
                             total_row = pd.DataFrame([{
                                 "Tickets Raised": total_raised, "Total Closed": quarter_summary["Total Closed"].sum(),
                                 "Resolved Same Quarter": quarter_summary["Resolved Same Quarter"].sum(), 
-                                "% Resolved Same Quarter": (quarter_summary["Resolved Same Quarter"].sum() / total_raised * 100) if total_raised > 0 else 0
+                                "% Resolved Same Quarter": round((quarter_summary["Resolved Same Quarter"].sum() / total_raised * 100), 2) if total_raised > 0 else 0
                             }], index=["**TOTAL**"])
                             
-                            st.dataframe(quarter_summary, use_container_width=True, column_config={"% Resolved Same Quarter": st.column_config.NumberColumn(format="%.1f%%")})
+                            st.dataframe(quarter_summary, use_container_width=True, column_config={"% Resolved Same Quarter": st.column_config.NumberColumn(format="%.2f%%")})
                             st.bar_chart(quarter_summary[['Tickets Raised', 'Total Closed', 'Resolved Same Quarter']], use_container_width=True)
                             
                         st.markdown("---")
@@ -942,9 +978,9 @@ def main():
                                 
                                 sm_trend = sm_trend.sort_index()
                                 sm_trend['Gap (Unresolved)'] = sm_trend['Tickets Raised'] - sm_trend['Closed Same Quarter']
-                                sm_trend['% Resolved Same Quarter'] = ((sm_trend['Closed Same Quarter'] / sm_trend['Tickets Raised']) * 100).fillna(0).round(1)
+                                sm_trend['% Resolved Same Quarter'] = ((sm_trend['Closed Same Quarter'] / sm_trend['Tickets Raised']) * 100).fillna(0).round(2)
                                 
-                                st.dataframe(sm_trend, use_container_width=True, column_config={"% Resolved Same Quarter": st.column_config.NumberColumn(format="%.1f%%")})
+                                st.dataframe(sm_trend, use_container_width=True, column_config={"% Resolved Same Quarter": st.column_config.NumberColumn(format="%.2f%%")})
                                 st.line_chart(sm_trend[['Tickets Raised', 'Closed Same Quarter']], use_container_width=True)
 
                 # ==========================================
